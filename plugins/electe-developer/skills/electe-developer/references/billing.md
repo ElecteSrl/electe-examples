@@ -21,9 +21,10 @@ first answer (header `Idempotent-Replayed: true`) and changes nothing; the same 
 `409 BILLING_IDEMPOTENCY_CONFLICT`. Generate one per user action and reuse it on retries of that action.
 
 ```bash
+# CHANGE_ID is created once for this change (e.g. a UUID stored with the user's request) and reused on every retry.
 curl -s -X POST "https://api.electe.net/v1/workspaces/$WS/billing/plan" \
   -H "Authorization: Bearer $ELECTE_API_KEY" -H "Content-Type: application/json" \
-  -H "Idempotency-Key: seats-to-5-$(date +%s)" \
+  -H "Idempotency-Key: $CHANGE_ID" \
   -d '{"seats":5}'
 ```
 

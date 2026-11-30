@@ -13,7 +13,7 @@ schedule.
 
 | path | what it is |
 |---|---|
-| [`curl/`](curl/) | every v1 route as a shell script — `./examples.sh me`, `./examples.sh all <workspaceId>` |
+| [`curl/`](curl/) | the core read routes as a shell script (the full list is in the plugin's guide) — `./examples.sh me`, `./examples.sh all <workspaceId>` |
 | [`python/`](python/) | a 100-line client (standard library only), four example scripts, live tests |
 | [`node/`](node/) | the same client on `fetch` (Node 18+, no dependencies), four scripts, live tests |
 | [`mcp/`](mcp/) | the three client configs the site publishes, and a minimal MCP client that lists and calls the tools |
@@ -46,7 +46,7 @@ document (a non-2xx answer) is printed to stderr and the script exits non-zero.
 
 ## The API in one paragraph
 
-Twenty-two routes under `/v1`, authenticated with `Authorization: Bearer <key>`. Reads cover
+Twenty-three operations on 22 paths under `/v1`, authenticated with `Authorization: Bearer <key>`. Reads cover
 `/v1/me`, workspaces, data sources, reports (with their generation `status` and an agent-ready
 `markdown` form), usage, metrics, dashboards, saved forecasts, webhooks and billing; writes send
 figures in (`ingest`), subscribe and remove webhooks, and change billing. Each route needs a scope
@@ -77,7 +77,8 @@ signatures and handles ELECTE's error codes:
 
 The skill alone, for other agents, is
 [`plugins/electe-developer/skills/electe-developer/`](plugins/electe-developer/skills/electe-developer/).
-`tests/test_claude_plugin.py` fails when the guide's routes and the OpenAPI snapshot differ.
+`tests/test_claude_plugin.py` fails when the guide's route table and the OpenAPI snapshot differ, or when any
+file of the guide names a route the snapshot does not have.
 
 ## Running the tests
 

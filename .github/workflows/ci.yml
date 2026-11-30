@@ -21,14 +21,25 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest test_live -v
         working-directory: python
-      - name: Claude Code plugin (offline)
-        run: pip install pyyaml==6.0.2 && python -m unittest discover tests -v
       - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: node --test
         working-directory: node
       - run: bash -n curl/examples.sh
+
+  plugin:
+    # No secrets in this job: the tests execute the guide's own code samples.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Claude Code plugin (offline)
+        run: pip install pyyaml==6.0.2 && python -m unittest discover tests -v
 
   spec-drift:
     runs-on: ubuntu-latest

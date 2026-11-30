@@ -43,12 +43,17 @@ few minutes old: the timestamp is inside the signed string, so this is what stop
 ```python
 import hmac, hashlib, time
 
-def verify(secret: str, raw_body: bytes, timestamp: str, signature: str, tolerance_s=300) -> bool:
-    # X-Electe-Timestamp is Unix time in milliseconds, as a string.
-    if not timestamp.isdigit() or abs(time.time() * 1000 - int(timestamp)) > tolerance_s * 1000:
+def verify(secret: str, raw_body: bytes, timestamp, signature, tolerance_s=300) -> bool:
+    # X-Electe-Timestamp is Unix time in milliseconds, as a string. Headers are untrusted:
+    # anything malformed is refused, never raised.
+    if not isinstance(timestamp, str) or not (timestamp.isascii() and timestamp.isdigit()):
         return False
-    expected = hmac.new(secret.encode(), timestamp.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest("sha256=" + expected, signature or "")
+    if abs(time.time() * 1000 - int(timestamp)) > tolerance_s * 1000:
+        return False
+    expected = "sha256=" + hmac.new(secret.encode(), timestamp.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+    if not isinstance(signature, str):
+        return False
+    return hmac.compare_digest(expected.encode(), signature.encode("utf-8", "replace"))
 ```
 
 ```js

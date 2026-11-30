@@ -6,6 +6,7 @@
   so the guide cannot silently fall behind the API (the spec-drift job keeps the snapshot current).
 
 Standard library only, except PyYAML for the snapshot. Run: python -m unittest discover tests -v
+CI runs these in a job that holds no secrets, because the verifier test executes the guide's code sample.
 """
 import json
 import pathlib
@@ -94,6 +95,12 @@ class WebhookVerifier(unittest.TestCase):
         self.assertFalse(self.verify(self.secret, self.body, old, self.sig))
         self.assertFalse(self.verify(self.secret, self.body, "", self.sig))
 
+    def test_malformed_headers_are_refused_not_raised(self):
+        # "²".isdigit() is True but int("²") raises; compare_digest raises on non-ASCII str.
+        self.assertFalse(self.verify(self.secret, self.body, "\u00b2", self.sig))
+        self.assertFalse(self.verify(self.secret, self.body, self.ts, "sha256=\u00e9"))
+        self.assertFalse(self.verify(self.secret, self.body, self.ts, None))
+
 
 class Sizes(unittest.TestCase):
     def test_skill_files_stay_small(self):
@@ -109,6 +116,13 @@ class RoutesMatchTheSpec(unittest.TestCase):
         documented = set(re.findall(r"`(GET|POST|PUT|PATCH|DELETE) (/v1/[^`\s]*)`", doc))
         self.assertEqual(documented - in_spec, set(), "documented but not in the spec")
         self.assertEqual(in_spec - documented, set(), "in the spec but not documented")
+
+    def test_every_route_mentioned_anywhere_in_the_skill_exists(self):
+        spec = yaml.safe_load(SPEC.read_text())
+        in_spec = {(m.upper(), p) for p, ops in spec["paths"].items() for m in ops if m in METHODS}
+        for path in SKILL_DIR.rglob("*.md"):
+            for route in re.findall(r"`(GET|POST|PUT|PATCH|DELETE) (/v1/[^`\s]*)`", path.read_text()):
+                self.assertIn(route, in_spec, f"{path.name}: {route}")
 
 
 if __name__ == "__main__":
