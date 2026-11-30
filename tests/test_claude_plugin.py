@@ -33,7 +33,7 @@ def frontmatter(path):
 
 class Manifests(unittest.TestCase):
     def test_marketplace_lists_the_plugin(self):
-        market = json.loads(MARKETPLACE.read_text())
+        market = json.loads(MARKETPLACE.read_text(encoding="utf-8"))
         self.assertTrue(market.get("name"))
         self.assertTrue(market.get("owner", {}).get("name"))
         entries = {p["name"]: p for p in market["plugins"]}
@@ -42,7 +42,7 @@ class Manifests(unittest.TestCase):
         self.assertEqual((ROOT / source).resolve(), PLUGIN_DIR.resolve())
 
     def test_plugin_manifest(self):
-        plugin = json.loads((PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text())
+        plugin = json.loads((PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(plugin["name"], "electe-developer")
         self.assertRegex(plugin["version"], r"^\d+\.\d+\.\d+$")
         self.assertTrue(plugin["description"])
@@ -74,7 +74,7 @@ class WebhookVerifier(unittest.TestCase):
 
     def setUp(self):
         import hashlib, hmac, time
-        doc = (SKILL_DIR / "references" / "webhooks.md").read_text()
+        doc = (SKILL_DIR / "references" / "webhooks.md").read_text(encoding="utf-8")
         code = re.search(r"```python\n(.*?)```", doc, re.S).group(1)
         ns = {}
         exec(code, ns)
@@ -100,6 +100,7 @@ class WebhookVerifier(unittest.TestCase):
         self.assertFalse(self.verify(self.secret, self.body, "\u00b2", self.sig))
         self.assertFalse(self.verify(self.secret, self.body, self.ts, "sha256=\u00e9"))
         self.assertFalse(self.verify(self.secret, self.body, self.ts, None))
+        self.assertFalse(self.verify(self.secret, self.body, "9" * 5000, self.sig))  # int() digit limit
 
 
 class Sizes(unittest.TestCase):
@@ -110,18 +111,18 @@ class Sizes(unittest.TestCase):
 
 class RoutesMatchTheSpec(unittest.TestCase):
     def test_documented_routes_equal_spec_routes(self):
-        spec = yaml.safe_load(SPEC.read_text())
+        spec = yaml.safe_load(SPEC.read_text(encoding="utf-8"))
         in_spec = {(m.upper(), p) for p, ops in spec["paths"].items() for m in ops if m in METHODS}
-        doc = (SKILL_DIR / "references" / "routes.md").read_text()
+        doc = (SKILL_DIR / "references" / "routes.md").read_text(encoding="utf-8")
         documented = set(re.findall(r"`(GET|POST|PUT|PATCH|DELETE) (/v1/[^`\s]*)`", doc))
         self.assertEqual(documented - in_spec, set(), "documented but not in the spec")
         self.assertEqual(in_spec - documented, set(), "in the spec but not documented")
 
     def test_every_route_mentioned_anywhere_in_the_skill_exists(self):
-        spec = yaml.safe_load(SPEC.read_text())
+        spec = yaml.safe_load(SPEC.read_text(encoding="utf-8"))
         in_spec = {(m.upper(), p) for p, ops in spec["paths"].items() for m in ops if m in METHODS}
         for path in SKILL_DIR.rglob("*.md"):
-            for route in re.findall(r"`(GET|POST|PUT|PATCH|DELETE) (/v1/[^`\s]*)`", path.read_text()):
+            for route in re.findall(r"`(GET|POST|PUT|PATCH|DELETE) (/v1/[^`\s]*)`", path.read_text(encoding="utf-8")):
                 self.assertIn(route, in_spec, f"{path.name}: {route}")
 
 

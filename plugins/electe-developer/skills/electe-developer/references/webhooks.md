@@ -46,7 +46,7 @@ import hmac, hashlib, time
 def verify(secret: str, raw_body: bytes, timestamp, signature, tolerance_s=300) -> bool:
     # X-Electe-Timestamp is Unix time in milliseconds, as a string. Headers are untrusted:
     # anything malformed is refused, never raised.
-    if not isinstance(timestamp, str) or not (timestamp.isascii() and timestamp.isdigit()):
+    if not isinstance(timestamp, str) or len(timestamp) > 16 or not (timestamp.isascii() and timestamp.isdigit()):
         return False
     if abs(time.time() * 1000 - int(timestamp)) > tolerance_s * 1000:
         return False
