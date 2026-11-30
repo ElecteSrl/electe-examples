@@ -1,4 +1,4 @@
-# SNAPSHOT of the ELECTE Platform API description, fetched 2026-09-29 from
+# SNAPSHOT of the ELECTE Platform API description, fetched 2026-11-30 from
 # https://api.electe.net/?path=openapi — the live document wins when they differ;
 # CI's spec-drift job says when this copy is behind.
 # GENERATED FILE — do not edit.
@@ -8,12 +8,12 @@ openapi: 3.1.0
 info:
   title: ELECTE Platform API
   version: 1.0.0
-  summary: Read your ELECTE workspaces, data sources, reports, usage and webhooks.
+  summary: Read your ELECTE workspaces, data sources, reports, metrics, dashboards, saved forecasts, usage and webhooks; send figures in; subscribe to events.
   description: |
     The v1 API exposes the platform's own resources. Authentication is a platform
     API key sent as `Authorization: Bearer <key>`; create and revoke keys in the
-    API keys panel at https://platform.electe.net. There is no password sign-in and
-    no sign-up on this API.
+    platform under Settings › API keys, https://platform.electe.net/settings/api-keys.
+    There is no password sign-in and no sign-up on this API.
     
     Rate limits are per key and enforced in Postgres, so `X-RateLimit-Limit`,
     `X-RateLimit-Remaining`, `X-RateLimit-Reset` and `Retry-After` are accurate
@@ -22,8 +22,30 @@ info:
     Errors are RFC 9457 problem documents (`application/problem+json`) carrying a
     stable `code`.
     
-    v1 is read-only. Write routes arrive with the `reports:write` and
-    `webhooks:write` scopes that already exist on a key.
+    A key can be restricted when it is created: to one workspace, to the read scope of
+    chosen resource families (`metrics:read`, `reports:read`, ...; `read` covers every read
+    but billing), to a list of IP networks, to a window between a start and an expiry, and
+    to a budget of requests per UTC hour and per UTC day, counted across this API and the
+    MCP server. `GET /v1/me` shows the restrictions of the calling key. Each refusal has its
+    own code: KEY_EXPIRED, KEY_NOT_YET_VALID, KEY_IP_NOT_ALLOWED, KEY_USAGE_LIMIT_EXCEEDED.
+    
+    The metric, dashboard and forecast routes answer every figure as a string, exactly as
+    the database computed it (`"-0.10"`, never `-0.1`): quote it, do not recompute it. A metric
+    filtered on a personal field is never published, and a saved forecast whose own fit
+    rejects it carries its verdict and its fit, never a forecast value.
+    
+    Writes need a key created as "Read and write", which carries `data:write` and
+    `webhooks:write`. `POST /v1/workspaces/{workspaceId}/ingest` sends sales and financial
+    figures into the forecasts; `POST /v1/workspaces/{workspaceId}/webhooks` subscribes a URL
+    to the workspace's events (REST hooks) and `DELETE …/webhooks/{webhookId}` removes it.
+    
+    A delivery is a JSON `POST` to the subscribed URL: `{ id, event, workspace_id, report:
+    { id, name, summary, url }, actor: { name }, metadata, timestamp }`, where `id` is stable
+    per report and event so a retried delivery can be dropped. It carries `X-Electe-Event`,
+    `X-Electe-Timestamp` and `X-Electe-Signature: sha256=<hex>`, the HMAC-SHA-256 of
+    `<timestamp>.<raw body>` keyed with the webhook's secret. A delivery that does not
+    answer 2xx is tried up to five times, at least 90 seconds apart; five error answers in
+    a row disable the webhook.
   contact:
     name: ELECTE Support
     email: support@electe.net
@@ -39,20 +61,25 @@ tags:
   - name: Data sources
   - name: Reports
   - name: Usage
+  - name: Metrics
+  - name: Dashboards
+  - name: Forecasts
   - name: Webhooks
+  - name: Billing
+  - name: Ingest
 paths:
   /v1/me:
     get:
       tags: [Identity]
       operationId: getV1Me
       summary: 'Describe the calling key: its user, its scopes, and the workspaces it can reach.'
-      description: 'Requires the `read` scope.'
+      description: 'Any valid key; no scope needed.'
       x-fern-sdk-group-name: me
       x-fern-sdk-method-name: get
       x-fern-availability: generally-available
       responses:
         '200':
-          description: Success
+          description: 'Success'
           headers:
             X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
             X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
@@ -65,12 +92,13 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /v1/workspaces:
     get:
       tags: [Workspaces]
       operationId: getV1Workspaces
       summary: 'List the workspaces this key can reach.'
-      description: 'Requires the `read` scope.'
+      description: 'Requires the `workspaces:read` scope, or `read`, which covers every read but billing.'
       x-fern-sdk-group-name: workspaces
       x-fern-sdk-method-name: list
       x-fern-availability: generally-available
@@ -79,7 +107,7 @@ paths:
         - { name: offset, in: query, required: false, description: 'Rows to skip (default 0).', schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200':
-          description: Success
+          description: 'Success'
           headers:
             X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
             X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
@@ -92,12 +120,13 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /v1/workspaces/{workspaceId}:
     get:
       tags: [Workspaces]
       operationId: getV1WorkspacesWorkspaceId
       summary: 'Read one workspace, with the calling key''s role in it.'
-      description: 'Requires the `read` scope.'
+      description: 'Requires the `workspaces:read` scope, or `read`, which covers every read but billing.'
       x-fern-sdk-group-name: workspaces
       x-fern-sdk-method-name: get
       x-fern-availability: generally-available
@@ -109,7 +138,7 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Success
+          description: 'Success'
           headers:
             X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
             X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
@@ -122,12 +151,13 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /v1/workspaces/{workspaceId}/data-sources:
     get:
       tags: [Data sources]
       operationId: getV1WorkspacesWorkspaceIdDataSources
       summary: 'List the data sources visible to this key. Connection credentials are never returned.'
-      description: 'Requires the `read` scope.'
+      description: 'Requires the `data-sources:read` scope, or `read`, which covers every read but billing.'
       x-fern-sdk-group-name: dataSources
       x-fern-sdk-method-name: list
       x-fern-availability: generally-available
@@ -141,7 +171,7 @@ paths:
         - { name: offset, in: query, required: false, description: 'Rows to skip (default 0).', schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200':
-          description: Success
+          description: 'Success'
           headers:
             X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
             X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
@@ -154,12 +184,13 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /v1/workspaces/{workspaceId}/reports:
     get:
       tags: [Reports]
       operationId: getV1WorkspacesWorkspaceIdReports
       summary: 'List generated reports in a workspace. The report body is on the single-report route.'
-      description: 'Requires the `read` scope.'
+      description: 'Requires the `reports:read` scope, or `read`, which covers every read but billing.'
       x-fern-sdk-group-name: reports
       x-fern-sdk-method-name: list
       x-fern-availability: generally-available
@@ -173,7 +204,7 @@ paths:
         - { name: offset, in: query, required: false, description: 'Rows to skip (default 0).', schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200':
-          description: Success
+          description: 'Success'
           headers:
             X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
             X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
@@ -186,12 +217,13 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /v1/reports/{reportId}:
     get:
       tags: [Reports]
       operationId: getV1ReportsReportId
       summary: 'Read one report, including its generated content.'
-      description: 'Requires the `read` scope.'
+      description: 'Requires the `reports:read` scope, or `read`, which covers every read but billing.'
       x-fern-sdk-group-name: reports
       x-fern-sdk-method-name: get
       x-fern-availability: generally-available
@@ -203,7 +235,7 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Success
+          description: 'Success'
           headers:
             X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
             X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
@@ -216,12 +248,13 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /v1/reports/{reportId}/status:
     get:
       tags: [Reports]
       operationId: getV1ReportsReportIdStatus
       summary: 'The report generation stage: queued, analysing, writing, exporting, completed or failed.'
-      description: 'Requires the `read` scope.'
+      description: 'Requires the `reports:read` scope, or `read`, which covers every read but billing.'
       x-fern-sdk-group-name: reports
       x-fern-sdk-method-name: getStatus
       x-fern-availability: generally-available
@@ -233,7 +266,7 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Success
+          description: 'Success'
           headers:
             X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
             X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
@@ -246,12 +279,45 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/reports/{reportId}/markdown:
+    get:
+      tags: [Reports]
+      operationId: getV1ReportsReportIdMarkdown
+      summary: 'One report as Markdown for an AI agent (format `electe-report/1`): a YAML front matter with the report''s id, name, type, language, period, currency, revision, confidence, source freshness and review status, then the report with every figure written exactly as the PDF prints it. Served only for a completed report that is not held for review or rejected; any other answers 404.'
+      description: 'Requires the `reports:read` scope, or `read`, which covers every read but billing.'
+      x-fern-sdk-group-name: reports
+      x-fern-sdk-method-name: getMarkdown
+      x-fern-availability: generally-available
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          description: 'Report id.'
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            text/markdown:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '502': { $ref: '#/components/responses/UpstreamError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /v1/workspaces/{workspaceId}/usage:
     get:
       tags: [Usage]
       operationId: getV1WorkspacesWorkspaceIdUsage
       summary: 'Metered usage for this key''s user — the same records Stripe is billed from.'
-      description: 'Requires the `read` scope.'
+      description: 'Requires the `usage:read` scope, or `read`, which covers every read but billing.'
       x-fern-sdk-group-name: usage
       x-fern-sdk-method-name: list
       x-fern-availability: generally-available
@@ -265,7 +331,7 @@ paths:
         - { name: offset, in: query, required: false, description: 'Rows to skip (default 0).', schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200':
-          description: Success
+          description: 'Success'
           headers:
             X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
             X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
@@ -278,12 +344,189 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/metrics:
+    get:
+      tags: [Metrics]
+      operationId: getV1WorkspacesWorkspaceIdMetrics
+      summary: 'List the workspace''s metrics with their definitions: slug, name, description, unit, currency, grain, which way is good, the comparisons each carries and its non-personal dimensions. A metric filtered on a personal field is left out and counted in `left_out_personal`.'
+      description: 'Requires the `metrics:read` scope, or `read`, which covers every read but billing.'
+      x-fern-sdk-group-name: metrics
+      x-fern-sdk-method-name: list
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+        - { name: language, in: query, required: false, description: 'Language for metric names and descriptions: en, it, de, es, fr or ja (default en).', schema: { type: string, enum: [en, it, de, es, fr, ja], default: en } }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/metrics/{metricSlug}:
+    get:
+      tags: [Metrics]
+      operationId: getV1WorkspacesWorkspaceIdMetricsMetricSlug
+      summary: 'One metric''s latest value with its comparisons and breakdown, its refresh status, and its series: the last periods (12 by default, at most 24), or those starting between `from` and `to`. Figures are strings, exactly as the database computed them. `history` says when the plan''s history window is in force: periods start on or after `history_floor`, and a comparison before it carries no figure.'
+      description: 'Requires the `metrics:read` scope, or `read`, which covers every read but billing.'
+      x-fern-sdk-group-name: metrics
+      x-fern-sdk-method-name: get
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+        - name: metricSlug
+          in: path
+          required: true
+          description: 'The metric''s slug, as the metrics list gives it (e.g. revenue).'
+          schema: { type: string, pattern: '^[a-z][a-z0-9_]{1,62}$' }
+        - { name: periods, in: query, required: false, description: 'How many periods of the series, 1-24 (default 12). With from/to, the newest this many inside the window.', schema: { type: integer, minimum: 1, maximum: 24, default: 12 } }
+        - { name: from, in: query, required: false, description: 'Only periods starting on or after this date, YYYY-MM-DD.', schema: { type: string, format: date } }
+        - { name: to, in: query, required: false, description: 'Only periods starting on or before this date, YYYY-MM-DD.', schema: { type: string, format: date } }
+        - { name: language, in: query, required: false, description: 'Language for metric names and descriptions: en, it, de, es, fr or ja (default en).', schema: { type: string, enum: [en, it, de, es, fr, ja], default: en } }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/dashboards:
+    get:
+      tags: [Dashboards]
+      operationId: getV1WorkspacesWorkspaceIdDashboards
+      summary: 'List the workspace''s dashboards, the default first. The default dashboard has no name of its own (`name` is null): the app names it in the reader''s language.'
+      description: 'Requires the `dashboards:read` scope, or `read`, which covers every read but billing.'
+      x-fern-sdk-group-name: dashboards
+      x-fern-sdk-method-name: list
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+        - { name: limit, in: query, required: false, description: 'Page size, 1-100 (default 25).', schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: offset, in: query, required: false, description: 'Rows to skip (default 0).', schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/dashboards/{dashboardId}:
+    get:
+      tags: [Dashboards]
+      operationId: getV1WorkspacesWorkspaceIdDashboardsDashboardId
+      summary: 'A dashboard''s tiles: each metric''s current value and comparison, its recent series, its goal, its forecast (points only when the fit allows them) and how fresh its sources are. A tile over a personal metric is left out and counted. `history` says when the plan''s history window is in force.'
+      description: 'Requires the `dashboards:read` scope, or `read`, which covers every read but billing.'
+      x-fern-sdk-group-name: dashboards
+      x-fern-sdk-method-name: get
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+        - name: dashboardId
+          in: path
+          required: true
+          description: 'Dashboard id, as the dashboards list gives it.'
+          schema: { type: string, format: uuid }
+        - { name: language, in: query, required: false, description: 'Language for metric names and descriptions: en, it, de, es, fr or ja (default en).', schema: { type: string, enum: [en, it, de, es, fr, ja], default: en } }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/forecasts:
+    get:
+      tags: [Forecasts]
+      operationId: getV1WorkspacesWorkspaceIdForecasts
+      summary: 'The workspace''s saved forecasts, the latest run of each, newest first: what it ran over, when, and its fit''s verdict (usable, rejected or unmeasured). The forecast points come only with a usable run; a rejected one carries its reasons and fit, never a forecast value.'
+      description: 'Requires the `forecasts:read` scope, or `read`, which covers every read but billing.'
+      x-fern-sdk-group-name: forecasts
+      x-fern-sdk-method-name: list
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+        - { name: limit, in: query, required: false, description: 'Page size, 1-100 (default 25).', schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: offset, in: query, required: false, description: 'Rows to skip (default 0).', schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: metric, in: query, required: false, description: 'Only the forecast over this metric''s series, by slug.', schema: { type: string, pattern: '^[a-z][a-z0-9_]{1,62}$' } }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /v1/workspaces/{workspaceId}/webhooks:
     get:
       tags: [Webhooks]
       operationId: getV1WorkspacesWorkspaceIdWebhooks
       summary: 'List the workspace''s outbound webhooks. The signing secret is never returned.'
-      description: 'Requires the `read` scope.'
+      description: 'Requires the `webhooks:read` scope, or `read`, which covers every read but billing.'
       x-fern-sdk-group-name: webhooks
       x-fern-sdk-method-name: list
       x-fern-availability: generally-available
@@ -297,7 +540,7 @@ paths:
         - { name: offset, in: query, required: false, description: 'Rows to skip (default 0).', schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200':
-          description: Success
+          description: 'Success'
           headers:
             X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
             X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
@@ -310,6 +553,295 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [Webhooks]
+      operationId: postV1WorkspacesWorkspaceIdWebhooks
+      summary: 'Subscribe an https URL to the workspace''s events (report.completed, report.failed, report.sent, alert.fired, insight.created, sync.completed). Answers 201 with the signing secret, which is shown once. Owners and admins only.'
+      description: 'Requires the `webhooks:write` scope.'
+      x-fern-sdk-group-name: webhooks
+      x-fern-sdk-method-name: create
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookCreateRequest' }
+      responses:
+        '201':
+          description: 'Created'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/webhooks/{webhookId}:
+    delete:
+      tags: [Webhooks]
+      operationId: deleteV1WorkspacesWorkspaceIdWebhooksWebhookId
+      summary: 'Unsubscribe: delete one of the workspace''s webhooks. Answers 204. Owners and admins only.'
+      description: 'Requires the `webhooks:write` scope.'
+      x-fern-sdk-group-name: webhooks
+      x-fern-sdk-method-name: delete
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+        - name: webhookId
+          in: path
+          required: true
+          description: 'Webhook id, as the create call returned it.'
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: 'Deleted. No body.'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/billing:
+    get:
+      tags: [Billing]
+      operationId: getV1WorkspacesWorkspaceIdBilling
+      summary: 'The workspace''s plan and how it is paid: plan (none when nothing is bought or granted), source (subscription, workspace_subscription, grant, free or none), status, seats (purchased, used, pending), the paying subscription, and — for a plan an AI agent bought — `paid_through` with origin `agentic_commerce`. The workspace owner''s key only.'
+      description: 'Requires the `billing:read` scope.'
+      x-fern-sdk-group-name: billing
+      x-fern-sdk-method-name: get
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/billing/invoices:
+    get:
+      tags: [Billing]
+      operationId: getV1WorkspacesWorkspaceIdBillingInvoices
+      summary: 'The invoices of the subscription that pays for the workspace, newest first, with their hosted and PDF links. The workspace owner''s key only.'
+      description: 'Requires the `billing:read` scope.'
+      x-fern-sdk-group-name: billing
+      x-fern-sdk-method-name: listInvoices
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+        - { name: limit, in: query, required: false, description: 'Page size, 1-100 (default 25).', schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: offset, in: query, required: false, description: 'Rows to skip (default 0).', schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/billing/portal-session:
+    post:
+      tags: [Billing]
+      operationId: postV1WorkspacesWorkspaceIdBillingPortalSession
+      summary: 'A Stripe Customer Portal link for the person who pays: add or change the payment method, change the plan or seats, cancel. Optionally opens straight on one `flow`. A key pinned to one workspace must send `flow` and gets the portal on that workspace''s paying subscription only (404 BILLING_NO_SUBSCRIPTION without one). The payer''s key only; needs an Idempotency-Key.'
+      description: 'Requires the `billing:write` scope.'
+      x-fern-sdk-group-name: billing
+      x-fern-sdk-method-name: createPortalSession
+      x-fern-availability: generally-available
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, description: 'Required. 1-128 printable characters, unique per change. A repeat with the same key and body within 48 hours replays the first answer (header Idempotent-Replayed: true) and changes nothing; the same key with another body answers 409.', schema: { type: string, minLength: 1, maxLength: 128 } }
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BillingPortalSessionRequest' }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '502': { $ref: '#/components/responses/PaymentProviderError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/billing/cancel:
+    post:
+      tags: [Billing]
+      operationId: postV1WorkspacesWorkspaceIdBillingCancel
+      summary: 'Cancel the subscription that pays for the workspace at the end of the paid period (`cancel_at_period_end`); access continues until then. The workspace owner''s key only; needs an Idempotency-Key.'
+      description: 'Requires the `billing:write` scope.'
+      x-fern-sdk-group-name: billing
+      x-fern-sdk-method-name: cancel
+      x-fern-availability: generally-available
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, description: 'Required. 1-128 printable characters, unique per change. A repeat with the same key and body within 48 hours replays the first answer (header Idempotent-Replayed: true) and changes nothing; the same key with another body answers 409.', schema: { type: string, minLength: 1, maxLength: 128 } }
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '502': { $ref: '#/components/responses/PaymentProviderError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/billing/plan:
+    post:
+      tags: [Billing]
+      operationId: postV1WorkspacesWorkspaceIdBillingPlan
+      summary: 'Change the plan (starter or professional) and/or the seats of the subscription that pays for the workspace, keeping its billing period. Refused (BILLING_PREPAID_TERM) while a prepaid agent term runs, and (BILLING_INVALID_REQUEST) for a subscription on a price no longer sold: open a portal session for that one. The payer''s key only; needs an Idempotency-Key.'
+      description: 'Requires the `billing:write` scope.'
+      x-fern-sdk-group-name: billing
+      x-fern-sdk-method-name: changePlan
+      x-fern-availability: generally-available
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, description: 'Required. 1-128 printable characters, unique per change. A repeat with the same key and body within 48 hours replays the first answer (header Idempotent-Replayed: true) and changes nothing; the same key with another body answers 409.', schema: { type: string, minLength: 1, maxLength: 128 } }
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BillingPlanRequest' }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '502': { $ref: '#/components/responses/PaymentProviderError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/workspaces/{workspaceId}/ingest:
+    post:
+      tags: [Ingest]
+      operationId: postV1WorkspacesWorkspaceIdIngest
+      summary: 'Send sales or financial figures into the forecasts: one event, an array, or { events }. `set` replaces a date''s figure, `add` increments it (needs an `id`); a repeated `id` is a no-op. All or nothing; a workspace viewer is refused.'
+      description: 'Requires the `data:write` scope.'
+      x-fern-sdk-group-name: ingest
+      x-fern-sdk-method-name: send
+      x-fern-availability: generally-available
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          description: 'Workspace id. The key must have an active membership in it.'
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngestRequest' }
+      responses:
+        '200':
+          description: 'Success'
+          headers:
+            X-RateLimit-Limit: { description: 'Requests allowed per minute for this key.', schema: { type: integer } }
+            X-RateLimit-Remaining: { description: 'Requests left in the current window.', schema: { type: integer } }
+            X-RateLimit-Reset: { description: 'Unix time when the window resets.', schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IngestConflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 components:
   securitySchemes:
     apiKey:
@@ -317,7 +849,7 @@ components:
       scheme: bearer
       description: |
         A platform API key. Only its SHA-256 hash is stored, so a lost key cannot be
-        recovered — revoke it and issue another in the platform's API keys panel.
+        recovered — revoke it and issue another at https://platform.electe.net/settings/api-keys.
   schemas:
     Problem:
       type: object
@@ -329,29 +861,245 @@ components:
         code: { type: string, description: Stable machine-readable error code. }
         detail: { type: string }
       required: [type, title, status, code]
+    IngestEvent:
+      {
+        "type": "object",
+        "description": "One event. `data.sales` carries `date` and `sales` (or `value`, or `amount`) and an optional `category` (sales, revenue, expenses, profit, cash_flow, assets, liabilities, equity, stock_price; default sales). `data.financial` carries `date` and any of revenue, expenses, profit, cash_flow, assets, liabilities, equity. `data.batch` carries `type` (sales or financial) and `records`, each shaped like the matching event. Fields may also sit under `data`. A date is YYYY-MM-DD, YYYY-MM (the first of the month) or an ISO 8601 timestamp; a figure is a number or a plain numeric string.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Idempotency key. An id already seen for this user is answered duplicate and writes nothing. Required with mode add."
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "data.sales",
+              "data.financial",
+              "data.batch"
+            ],
+            "default": "data.sales"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "set",
+              "add"
+            ],
+            "default": "set",
+            "description": "set replaces the figure for that date and category; add increments it."
+          },
+          "date": {
+            "type": "string"
+          },
+          "sales": {
+            "type": "number"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "sales",
+              "revenue",
+              "expenses",
+              "profit",
+              "cash_flow",
+              "assets",
+              "liabilities",
+              "equity",
+              "stock_price"
+            ],
+            "default": "sales"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "sales",
+              "financial"
+            ],
+            "description": "data.batch only."
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "data.batch only."
+          },
+          "data": {
+            "type": "object",
+            "description": "Alternative place for the fields above."
+          }
+        },
+        "additionalProperties": true
+      }
+    IngestRequest:
+      {
+        "description": "One event, an array of events, or { events: [...] }. At most 500 events and 5000 rows per request; one invalid event refuses the whole request, before anything is written.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/IngestEvent"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IngestEvent"
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "events"
+            ],
+            "properties": {
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/IngestEvent"
+                }
+              }
+            }
+          }
+        ]
+      }
+    WebhookCreateRequest:
+      {
+        "type": "object",
+        "description": "A REST-hook subscription. The answer carries the webhook and its `secret`, shown once. At most 25 webhooks per workspace.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "The https address to deliver to. It must resolve to a public address; it is checked again on every delivery."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "report.completed",
+                "report.failed",
+                "insight.created",
+                "alert.fired",
+                "sync.completed",
+                "report.sent"
+              ]
+            },
+            "description": "Default: all of them."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "default": "API webhook"
+          }
+        },
+        "additionalProperties": false
+      }
+    BillingPortalSessionRequest:
+      {
+        "type": "object",
+        "description": "A Customer Portal session for the person who pays. Both fields are optional, except `flow` for a key pinned to one workspace.",
+        "properties": {
+          "return_url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2000,
+            "description": "An https address the portal returns to. Default: the platform's Billing page."
+          },
+          "flow": {
+            "type": "string",
+            "enum": [
+              "payment_method_update",
+              "subscription_update",
+              "subscription_cancel"
+            ],
+            "description": "Open straight on one task; omit for the portal's home (a key not pinned to a workspace only: a pinned key must send one)."
+          }
+        },
+        "additionalProperties": false
+      }
+    BillingPlanRequest:
+      {
+        "type": "object",
+        "description": "The new plan, the new seat count, or both. The billing period (monthly or annual) is kept; a subscription on a price no longer sold is refused (open a portal session).",
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "starter",
+              "professional"
+            ],
+            "description": "starter or professional (shown as Business). Enterprise is sold by contact."
+          },
+          "seats": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Users on the plan; not below the people already using it."
+          }
+        },
+        "additionalProperties": false
+      }
   responses:
+    ValidationError:
+      description: 'The body is invalid. `errors` lists each problem (by event `index` on ingest, by `field` on webhooks); nothing was written.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: 'The body is over the size limit. On ingest, split the events across requests.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     Unauthorized:
-      description: 'The API key is missing, unknown, disabled or expired.'
+      description: 'UNAUTHORIZED: the API key is missing, unknown or disabled. KEY_EXPIRED: the key is past its expiry. KEY_NOT_YET_VALID: the key''s window has not started.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Forbidden:
-      description: 'The key does not carry the scope this route requires.'
+      description: 'FORBIDDEN: the key does not carry the scope this route requires (named in `required_scope`), or (on a write) the user is a viewer of the workspace — or, for webhooks, not an owner or admin. KEY_IP_NOT_ALLOWED: the request comes from an address outside the key''s allow-list.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     NotFound:
-      description: 'No such resource, or this key cannot see it. The two are deliberately indistinguishable.'
+      description: 'No such resource, or this key cannot see it (a key limited to one workspace sees only that one). The two are deliberately indistinguishable.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     RateLimited:
-      description: 'The key exceeded its per-minute limit. Honour `Retry-After`.'
+      description: 'RATE_LIMITED: the key exceeded its per-minute limit. KEY_USAGE_LIMIT_EXCEEDED: the key spent its own hourly or daily budget (`limit_window`, `limit`, `reset_at`). BILLING_RATE_LIMITED: on a billing write, its billing changes an hour. Honour `Retry-After`.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InternalError:
       description: 'The request could not be completed.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    IngestConflict:
+      description: 'INGEST_CONFLICT: a row in the batch is already filed in another workspace; the whole batch was refused and nothing was written.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: 'BILLING_IDEMPOTENCY_CONFLICT: the Idempotency-Key was used for another request; BILLING_IDEMPOTENCY_IN_PROGRESS: retry in a moment; BILLING_PREPAID_TERM: a prepaid agent term fixes the plan and seats until `paid_through`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PaymentProviderError:
+      description: 'BILLING_STRIPE_ERROR: the payment provider refused the change and nothing was applied. Retry with the same Idempotency-Key.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UpstreamError:
+      description: 'UPSTREAM_ERROR: the platform service behind this route failed or did not answer in time. Nothing is wrong with the request; retry later.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unavailable:
+      description: 'KEY_LIMIT_UNAVAILABLE: the key has a usage budget and it cannot be checked right now; nothing was done, retry after `Retry-After`. BILLING_UNAVAILABLE: billing changes are not available right now; nothing was changed. UPSTREAM_AUTH: the platform service behind this route refused the API''s own credentials, which the operator configures; not a problem with your key.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

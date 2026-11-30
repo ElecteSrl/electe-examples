@@ -1,0 +1,14 @@
+{
+  "name": "electe-developer",
+  "version": "1.0.0",
+  "description": "Developer guide for the ELECTE Platform API and MCP server: keys and scopes, every v1 route, ingest, webhooks with signature checks, billing writes, errors and rate limits.",
+  "author": {
+    "name": "ELECTE S.R.L.",
+    "email": "support@electe.net",
+    "url": "https://www.electe.net"
+  },
+  "homepage": "https://github.com/ElecteSrl/electe-examples/tree/main/plugins/electe-developer",
+  "repository": "https://github.com/ElecteSrl/electe-examples",
+  "license": "MIT",
+  "keywords": ["electe", "api", "mcp", "webhooks", "analytics", "forecasting"]
+}
