@@ -68,6 +68,39 @@ class Skill(unittest.TestCase):
                 self.assertNotRegex(text, r"(sk|mk|re|pk)_(live|test)_[A-Za-z0-9]{8,}", str(path))
 
 
+class WebhookVerifier(unittest.TestCase):
+    """The guide's Python verifier accepts what the platform signs and refuses the rest."""
+
+    def setUp(self):
+        import hashlib, hmac, time
+        doc = (SKILL_DIR / "references" / "webhooks.md").read_text()
+        code = re.search(r"```python\n(.*?)```", doc, re.S).group(1)
+        ns = {}
+        exec(code, ns)
+        self.verify = ns["verify"]
+        self.secret, self.body = "whsec-test", b'{"id":"e1","event":"report.completed"}'
+        self.ts = str(int(time.time() * 1000))
+        # Signed as supabase/functions/_shared/outbound-webhooks.ts signDelivery does it.
+        self.sig = "sha256=" + hmac.new(self.secret.encode(), f"{self.ts}.".encode() + self.body,
+                                        hashlib.sha256).hexdigest()
+
+    def test_accepts_a_fresh_delivery(self):
+        self.assertTrue(self.verify(self.secret, self.body, self.ts, self.sig))
+
+    def test_refuses_a_changed_body_a_wrong_secret_and_an_old_timestamp(self):
+        self.assertFalse(self.verify(self.secret, self.body + b" ", self.ts, self.sig))
+        self.assertFalse(self.verify("other", self.body, self.ts, self.sig))
+        old = str(int(self.ts) - 10 * 60 * 1000)
+        self.assertFalse(self.verify(self.secret, self.body, old, self.sig))
+        self.assertFalse(self.verify(self.secret, self.body, "", self.sig))
+
+
+class Sizes(unittest.TestCase):
+    def test_skill_files_stay_small(self):
+        for path in SKILL_DIR.rglob("*.md"):
+            self.assertLess(path.stat().st_size, 20_000, str(path))
+
+
 class RoutesMatchTheSpec(unittest.TestCase):
     def test_documented_routes_equal_spec_routes(self):
         spec = yaml.safe_load(SPEC.read_text())
