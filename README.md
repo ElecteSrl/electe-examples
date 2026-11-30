@@ -19,6 +19,7 @@ schedule.
 | [`mcp/`](mcp/) | the three client configs the site publishes, and a minimal MCP client that lists and calls the tools |
 | [`integrations/`](integrations/) | an importable n8n workflow, the settings for Zapier and Make HTTP modules, the Postman collection |
 | [`openapi/`](openapi/) | a dated snapshot of the API description; the live one at `api.electe.net/?path=openapi` wins |
+| [`plugins/electe-developer/`](plugins/electe-developer/) | a Claude Code plugin: the developer guide as a skill (every route, ingest, webhooks, billing, errors, MCP) |
 | [`fixtures/`](fixtures/) | the error responses the API and the MCP endpoint really return, captured on a stated date |
 
 ## Quickstart
@@ -45,15 +46,16 @@ document (a non-2xx answer) is printed to stderr and the script exits non-zero.
 
 ## The API in one paragraph
 
-Nine routes, all `GET`, all under `/v1`, all authenticated with `Authorization: Bearer <key>`
-and the `read` scope: `/v1/me`, `/v1/workspaces` and one workspace's `data-sources`,
-`reports`, `usage` and `webhooks`, plus one report's body and its generation `status`.
-Lists paginate with `limit` (1–100, default 25) and `offset`. Every answer carries
-`X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`; a `429` adds
-`Retry-After`. Errors are RFC 9457 problem documents (`application/problem+json`) with a
-stable `code` — `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`… — and a missing
-resource is indistinguishable from one the key cannot see, on purpose. Credentials and
-webhook signing secrets are never returned.
+Twenty-two routes under `/v1`, authenticated with `Authorization: Bearer <key>`. Reads cover
+`/v1/me`, workspaces, data sources, reports (with their generation `status` and an agent-ready
+`markdown` form), usage, metrics, dashboards, saved forecasts, webhooks and billing; writes send
+figures in (`ingest`), subscribe and remove webhooks, and change billing. Each route needs a scope
+(`read` covers every read but billing; writes need a "Read and write" key). Lists paginate with
+`limit` (1–100, default 25) and `offset`. Every answer carries `X-RateLimit-Limit`,
+`X-RateLimit-Remaining` and `X-RateLimit-Reset`; a `429` adds `Retry-After`. Errors are RFC 9457
+problem documents (`application/problem+json`) with a stable `code`, and a missing resource is
+indistinguishable from one the key cannot see, on purpose. Credentials and webhook signing secrets
+are never returned. The full guide is the Claude Code plugin below.
 
 ## The MCP server in one paragraph
 
@@ -62,11 +64,27 @@ tools over the data your integrations have synced — six lookups and one action
 sync. Read-focused and one-directional by design. Setup for Claude Desktop, Claude Code and
 any other client is in [`mcp/`](mcp/).
 
+## Claude Code plugin
+
+This repository is a Claude Code plugin marketplace. The `electe-developer` plugin gives Claude
+the developer guide for the API and the MCP server, so it writes correct calls, verifies webhook
+signatures and handles ELECTE's error codes:
+
+```
+/plugin marketplace add ElecteSrl/electe-examples
+/plugin install electe-developer@electe
+```
+
+The skill alone, for other agents, is
+[`plugins/electe-developer/skills/electe-developer/`](plugins/electe-developer/skills/electe-developer/).
+`tests/test_claude_plugin.py` fails when the guide's routes and the OpenAPI snapshot differ.
+
 ## Running the tests
 
 ```bash
 cd python && python -m unittest test_live -v     # 4 unauthenticated checks, +3 with a key
 cd node && node --test                            # the same, on fetch
+python -m unittest discover tests -v              # the Claude Code plugin, offline (needs PyYAML)
 ```
 
 ## Contributing

@@ -1,0 +1,82 @@
+"""Offline checks for the Claude Code plugin and its skill.
+
+- the marketplace and plugin manifests parse and point at each other;
+- the skill has the frontmatter Claude Code needs;
+- the routes the skill documents are exactly the routes of the OpenAPI snapshot, method by method,
+  so the guide cannot silently fall behind the API (the spec-drift job keeps the snapshot current).
+
+Standard library only, except PyYAML for the snapshot. Run: python -m unittest discover tests -v
+"""
+import json
+import pathlib
+import re
+import unittest
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
+PLUGIN_DIR = ROOT / "plugins" / "electe-developer"
+SKILL_DIR = PLUGIN_DIR / "skills" / "electe-developer"
+SPEC = ROOT / "openapi" / "electe-platform-api.yaml"
+METHODS = ("get", "post", "put", "patch", "delete")
+
+
+def frontmatter(path):
+    text = path.read_text(encoding="utf-8")
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        raise AssertionError(f"{path} has no frontmatter")
+    return yaml.safe_load(m.group(1)), text[m.end():]
+
+
+class Manifests(unittest.TestCase):
+    def test_marketplace_lists_the_plugin(self):
+        market = json.loads(MARKETPLACE.read_text())
+        self.assertTrue(market.get("name"))
+        self.assertTrue(market.get("owner", {}).get("name"))
+        entries = {p["name"]: p for p in market["plugins"]}
+        self.assertIn("electe-developer", entries)
+        source = entries["electe-developer"]["source"]
+        self.assertEqual((ROOT / source).resolve(), PLUGIN_DIR.resolve())
+
+    def test_plugin_manifest(self):
+        plugin = json.loads((PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text())
+        self.assertEqual(plugin["name"], "electe-developer")
+        self.assertRegex(plugin["version"], r"^\d+\.\d+\.\d+$")
+        self.assertTrue(plugin["description"])
+        self.assertEqual(plugin.get("license"), "MIT")
+
+
+class Skill(unittest.TestCase):
+    def test_frontmatter(self):
+        meta, body = frontmatter(SKILL_DIR / "SKILL.md")
+        self.assertEqual(meta["name"], "electe-developer")
+        self.assertRegex(meta["name"], r"^[a-z0-9-]{1,64}$")
+        self.assertTrue(20 < len(meta["description"]) <= 1024)
+        self.assertTrue(body.strip())
+
+    def test_references_exist(self):
+        _, body = frontmatter(SKILL_DIR / "SKILL.md")
+        for ref in re.findall(r"\(references/([a-z0-9-]+\.md)\)", body):
+            self.assertTrue((SKILL_DIR / "references" / ref).is_file(), ref)
+
+    def test_no_secret_shaped_strings(self):
+        for path in PLUGIN_DIR.rglob("*"):
+            if path.is_file():
+                text = path.read_text(encoding="utf-8")
+                self.assertNotRegex(text, r"(sk|mk|re|pk)_(live|test)_[A-Za-z0-9]{8,}", str(path))
+
+
+class RoutesMatchTheSpec(unittest.TestCase):
+    def test_documented_routes_equal_spec_routes(self):
+        spec = yaml.safe_load(SPEC.read_text())
+        in_spec = {(m.upper(), p) for p, ops in spec["paths"].items() for m in ops if m in METHODS}
+        doc = (SKILL_DIR / "references" / "routes.md").read_text()
+        documented = set(re.findall(r"`(GET|POST|PUT|PATCH|DELETE) (/v1/[^`\s]*)`", doc))
+        self.assertEqual(documented - in_spec, set(), "documented but not in the spec")
+        self.assertEqual(in_spec - documented, set(), "in the spec but not documented")
+
+
+if __name__ == "__main__":
+    unittest.main()

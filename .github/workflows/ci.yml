@@ -21,6 +21,8 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest test_live -v
         working-directory: python
+      - name: Claude Code plugin (offline)
+        run: pip install pyyaml==6.0.2 && python -m unittest discover tests -v
       - uses: actions/setup-node@v5
         with:
           node-version: 22
