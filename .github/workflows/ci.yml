@@ -4,12 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+    # Checks run once, when the PR becomes ready: opened ready (Dependabot) or marked ready for review. Not on every push.
+    types: [opened, ready_for_review]
   workflow_dispatch:
   schedule:
     - cron: '17 6 * * 1'   # Mondays: the live endpoints and the spec snapshot are checked weekly
 
 jobs:
   live:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     env:
       # Optional. With the secret set, the authenticated checks run too; without it they skip.
@@ -29,6 +32,7 @@ jobs:
       - run: bash -n curl/examples.sh
 
   plugin:
+    if: github.event.pull_request.draft != true
     # No secrets in this job: the tests execute the guide's own code samples.
     runs-on: ubuntu-latest
     steps:
@@ -42,6 +46,7 @@ jobs:
         run: pip install pyyaml==6.0.2 && python -m unittest discover tests -v
 
   spec-drift:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
